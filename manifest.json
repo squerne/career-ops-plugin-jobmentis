@@ -1,0 +1,15 @@
+{
+  "id": "jobmentis",
+  "name": "JobMentis",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "description": "Keep your JobMentis tracker in step with your career-ops tracker, and bring your JobMentis job matches into the pipeline.",
+  "hooks": ["export", "ingest"],
+  "requiredEnv": [],
+  "optionalEnv": ["JOBMENTIS_URL", "JOBMENTIS_SIGNIN", "JOBMENTIS_CONFIRM", "JOBMENTIS_SIGNOUT"],
+  "allowedHosts": ["www.jobmentis.com", "jobmentis.com"],
+  "jobPostings": true,
+  "skill": "skill.md",
+  "humanInTheLoop": true,
+  "homepage": "https://github.com/squerne/career-ops-plugin-jobmentis"
+}

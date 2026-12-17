@@ -1,0 +1,11 @@
+{
+  "name": "career-ops-plugin-jobmentis",
+  "version": "0.1.0",
+  "description": "A career-ops plugin that connects a career-ops install to the person's JobMentis account.",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "author": "Sylvain Querné",
+  "engines": { "node": ">=20" },
+  "scripts": { "test": "node --test" }
+}
