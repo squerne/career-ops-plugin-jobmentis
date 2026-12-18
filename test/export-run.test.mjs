@@ -109,7 +109,7 @@ await test('a cap already reached: nothing is sent and the reason is shown', asy
   assert.ok(run.output().includes("used today's 50 JobMentis actions"));
 });
 
-await test('a job JobMentis tracks beyond the jobs it listed is not added twice, and is moved forward', async () => {
+await test('a job JobMentis tracks beyond the jobs it listed is not added twice, and its move is reported, not sent', async () => {
   const server = makeServer();
   server.listLimit = 0; // JobMentis lists none of them (as when it truncates at 50)
   server.addJob({ title: 'PM', company: 'Acme', status: 'Applied' });
@@ -122,9 +122,56 @@ await test('a job JobMentis tracks beyond the jobs it listed is not added twice,
   const res = await hooks.export(snapshotOf(rows), run.ctx);
   assert.equal(res.added, 0);
   assert.equal(res.alreadyTracked, 1);
-  assert.equal(res.moved, 1);
+  assert.equal(res.moved, 0);
   assert.equal(server.jobs.length, 1);
-  assert.equal(server.jobs[0].status, 'Offer_Received');
+  assert.equal(server.jobs[0].status, 'Applied', 'a move the preview did not show is never sent');
+  assert.ok(!server.toolCalls.some((c) => c.name === 'update_job_applications'));
+  assert.ok(run.output().includes('NOT changed'));
+  assert.ok(run.output().includes('#1 Acme | PM | Applied -> Offer_Received'));
+});
+
+await test('the preview shows every write: 41 adds and 41 moves are all listed', async () => {
+  const server = makeServer();
+  server.listLimit = 1000;
+  const rows = [];
+  for (let i = 1; i <= 41; i++) {
+    server.addJob({ title: `Old ${i}`, company: 'Old Co', status: 'Applied' });
+    rows.push(row(i, 'Old Co', `Old ${i}`, 'Interview'));
+    rows.push(row(100 + i, 'New Co', `New ${i}`, 'Applied'));
+  }
+  const first = makeCtx(server);
+  signedIn(server, first.ctx.dataRoot);
+  await hooks.export(snapshotOf(rows), first.ctx);
+  const out = first.output();
+  assert.ok(out.includes('#141 New Co | New 41'), 'the 41st add is shown');
+  assert.ok(out.includes('#41 Old Co | Old 41'), 'the 41st move is shown');
+  assert.ok(!/\.\.\. and \d+ more/.test(out));
+});
+
+await test('a sign-in that ends mid-send still reports the batches already written', async () => {
+  const server = makeServer();
+  let calls = 0;
+  server.tools.add_jobs_to_tracker = (args) => {
+    calls++;
+    if (calls > 1) return { error: 'unreachable', code: 'x' };
+    const jobs = args.jobs.map((j, i) => ({ row: i + 1, id: server.addJob({ title: j.title, company: j.company, status: j.status }).id, added: true }));
+    server.access.clear(); // the next call is refused, and the refresh fails
+    server.refreshFails = true;
+    return { text: `${jobs.length} added.`, data: { jobs } };
+  };
+  const rows = [];
+  for (let i = 1; i <= 30; i++) rows.push(row(i, 'Co', `Role ${i}`, 'Applied'));
+  const first = makeCtx(server);
+  signedIn(server, first.ctx.dataRoot);
+  await hooks.export(snapshotOf(rows), first.ctx);
+  const run = makeCtx(server, { env: { JOBMENTIS_CONFIRM: codeIn(first.output()) }, dataRoot: first.ctx.dataRoot });
+  const res = await hooks.export(snapshotOf(rows), run.ctx);
+  assert.equal(res.added, 25);
+  assert.equal(res.pushed, 25, 'the first batch is not reported as nothing');
+  assert.equal(res.left, 5);
+  assert.ok(run.output().includes('25 added'));
+  assert.ok(run.output().includes('sign-in ended'));
+  assert.ok(run.output().includes('sign in once'), 'a new sign-in link is still printed');
 });
 
 await test('a read-only connection previews but never sends', async () => {

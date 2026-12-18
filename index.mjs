@@ -127,7 +127,10 @@ export default {
         }
         return { pushed: 0, preview: true, code };
       }
-      return await applyPlan(client.mcp, plan, { log, deadline: started + exportBudgetMs(rows.length) });
+      const result = await applyPlan(client.mcp, plan, { log, deadline: started + exportBudgetMs(rows.length) });
+      // Report what was written first; then ask for a new sign-in.
+      if (result.signInEnded) await onSignInEnded(ctx, new SignInNeeded(result.signInEnded), 'export');
+      return result;
     } catch (err) {
       await onSignInEnded(ctx, err, 'export');
       return { pushed: 0 };
