@@ -11,6 +11,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { SignInNeeded } from './_auth.mjs';
 import { readCap } from './_mcp.mjs';
 import { DEFAULT_ADD_STATUSES, STATUS_MAP, careerOpsStatus, decideMove, impliesApplied } from './_status.mjs';
 
@@ -289,7 +290,7 @@ const WHY = /** @type {Record<string, string>} */ ({
  * @param {{ code: string, dryRun?: boolean, canWrite?: boolean, maxLines?: number }} opts
  */
 export function previewLines(plan, opts) {
-  const { code, dryRun = false, canWrite = true, maxLines = 40 } = opts;
+  const { code, dryRun = false, canWrite = true, maxLines = Infinity } = opts;
   const out = [];
   out.push(`JobMentis export preview: nothing has been sent.`);
   out.push(`  ${plan.rows} tracker rows. To add: ${plan.adds.length}. To move: ${plan.moves.length}. Already in step: ${plan.inStep.length}. Not sent: ${plan.notSent.length}.`);
@@ -316,7 +317,7 @@ export function previewLines(plan, opts) {
   const notSent = countBy(plan.notSent.map((n) => n.reason.replace(/#\S+/g, '#N')));
   if (notSent.length) out.push(`  Not sent: ${notSent.join('; ')}.`);
   if (plan.truncated) {
-    out.push(`  JobMentis listed ${plan.listed} of your jobs, not all of them. A row shown as new may already be tracked: JobMentis does not add it twice, and moves it forward if needed.`);
+    out.push(`  JobMentis listed ${plan.listed} of your jobs, not all of them. A row shown as new may already be tracked: JobMentis does not add it twice, and a status change for such a row is reported after the send, never made.`);
   }
   out.push('  Sent per new job: title, employer, posting link, location, status, date applied. Per move: the JobMentis job id, the status, and the date applied when it first moves past Applied.');
   out.push('  Never sent: notes, scores, reports, CVs, cover letters, PDFs.');
@@ -373,7 +374,7 @@ async function sendBatch(mcp, tool, key, items) {
  */
 export async function applyPlan(mcp, plan, opts) {
   const { log, deadline = Infinity, now = () => Date.now() } = opts;
-  const result = { pushed: 0, added: 0, moved: 0, alreadyTracked: 0, notChanged: 0, left: 0, stoppedBecause: /** @type {string | null} */ (null) };
+  const result = { pushed: 0, added: 0, moved: 0, alreadyTracked: 0, notChanged: 0, left: 0, stoppedBecause: /** @type {string | null} */ (null), signInEnded: /** @type {string | null} */ (null) };
   let batches = 0;
   const outOfTime = () => batches > 0 && now() > deadline;
 
@@ -394,10 +395,11 @@ export async function applyPlan(mcp, plan, opts) {
     }
   }
 
+  /** Moves the confirmed preview did not show: reported, never sent. @type {string[]} */
+  const followUps = [];
+  try {
   await sendMoves(plan.moves.map((m) => m.item));
 
-  /** @type {Record<string, string>[]} */
-  const followUps = [];
   const addQueue = chunks(plan.adds, ADD_BATCH);
   for (const batch of addQueue) {
     if (result.stoppedBecause) { result.left += batch.length; continue; }
@@ -410,10 +412,7 @@ export async function applyPlan(mcp, plan, opts) {
       else if (j.alreadyTracked) {
         result.alreadyTracked++;
         if (step && j.id && decideMove(j.status, step.item.status).move) {
-          /** @type {Record<string, string>} */
-          const item = { job_id: String(j.id), status: step.item.status };
-          if (step.item.date_applied && PRE_APPLICATION.has(j.status || 'Bookmarked')) item.date_applied = step.item.date_applied;
-          followUps.push(item);
+          followUps.push(`    #${step.row.num} ${step.row.company} | ${step.row.role} | ${j.status || 'Bookmarked'} -> ${step.item.status}`);
         }
       } else if (j.error) result.notChanged++;
     }
@@ -421,13 +420,23 @@ export async function applyPlan(mcp, plan, opts) {
     if (stop) result.stoppedBecause = stop;
   }
 
-  if (followUps.length) await sendMoves(followUps);
+  } catch (err) {
+    // A sign-in that ends mid-run must not hide the batches already written.
+    if (!(err instanceof SignInNeeded)) throw err;
+    result.signInEnded = err.message;
+    result.left = plan.adds.length + plan.moves.length - result.added - result.moved - result.alreadyTracked - result.notChanged;
+  }
 
   result.pushed = result.added + result.moved;
   const parts = [`${result.added} added`, `${result.moved} moved`];
   if (result.alreadyTracked) parts.push(`${result.alreadyTracked} already tracked`);
   if (result.notChanged) parts.push(`${result.notChanged} refused by JobMentis`);
   log(`JobMentis export: ${parts.join(', ')}.`);
+  if (followUps.length) {
+    log(`  JobMentis already tracks ${followUps.length} job${followUps.length === 1 ? '' : 's'} it did not list, so ${followUps.length === 1 ? 'its' : 'their'} status was NOT changed. Proposed, not sent:`);
+    for (const line of followUps) log(line);
+  }
+  if (result.signInEnded) log(`  The JobMentis sign-in ended during the send. ${result.left} left; the writes above went through.`);
   if (result.stoppedBecause === 'time') {
     log(`  Stopped before the time limit with ${result.left} left. Run the export again for a new preview of the rest.`);
   } else if (result.stoppedBecause) {

@@ -132,6 +132,9 @@ Running the export again later is safe: jobs already in step are left alone.
 employer and title are the same (case, accents, punctuation and legal forms like "Inc." or
 "GmbH" ignored; an agency name JobMentis holds also counts). The same job twice in your
 tracker is sent once, from its last row. JobMentis also refuses to add a job it already tracks.
+If JobMentis reports that an "added" job was already tracked (a tracker too long to list in full),
+its status is not changed: the export lists the move it would have made and leaves it for you.
+The preview lists every job to add and every status to move.
 
 **Daily limit.** JobMentis counts every 10 jobs or changes as one daily action. When the limit
 is reached, the export sends what still fits, says how many went through and why it stopped,
